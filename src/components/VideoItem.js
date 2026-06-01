@@ -22,7 +22,7 @@ const { width, height } = Dimensions.get('window');
 */
 const COL_H = 201;
 
-export default function VideoItem({ item, isActive, musicOpen }) {
+export default function VideoItem({ item, isActive, musicOpen, isBackground }) {
   const videoRef = useRef(null);
   const [paused,     setPaused]     = useState(false);
   const [iconType,   setIconType]   = useState(null);
@@ -57,10 +57,11 @@ export default function VideoItem({ item, isActive, musicOpen }) {
     return () => { cancelled = true; };
   }, [item.key]);
 
-  // Auto play/pause
+  // Auto play/pause — dừng khi background hoặc musicOpen, tiếp tục khi active
   useEffect(() => {
     if (!videoRef.current) return;
-    if (isActive && !paused && !musicOpen) {
+    const shouldPlay = isActive && !paused && !musicOpen && !isBackground;
+    if (shouldPlay) {
       videoRef.current.playAsync().catch(()=>{});
     } else {
       videoRef.current.pauseAsync().catch(()=>{});
@@ -69,7 +70,7 @@ export default function VideoItem({ item, isActive, musicOpen }) {
         setPaused(false);
       }
     }
-  }, [isActive, paused, musicOpen]);
+  }, [isActive, paused, musicOpen, isBackground]);
 
   const handleTap = () => {
     if (paused) { videoRef.current?.playAsync().catch(()=>{}); setPaused(false); flash('play'); }
@@ -149,7 +150,7 @@ export default function VideoItem({ item, isActive, musicOpen }) {
           source={videoSource}
           style={styles.video}
           resizeMode={ResizeMode.COVER}
-          shouldPlay={isActive && !paused && !musicOpen}
+          shouldPlay={isActive && !paused && !musicOpen && !isBackground}
           isLooping
           isMuted={musicOpen}      // ← mute khi nhạc đang phát để không tranh audio focus
           onLoad={() => { setLoaded(true); setVideoError(false); }}

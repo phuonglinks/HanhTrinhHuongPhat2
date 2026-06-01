@@ -91,12 +91,11 @@ export default function App() {
     });
 
     const sub = AppState.addEventListener('change', (nextState) => {
-      const wasActive = appStateRef.current === 'active';
-      const goBackground = nextState === 'background' || nextState === 'inactive';
+      const prev = appStateRef.current;
       appStateRef.current = nextState;
-      setIsBackground(goBackground);
-      // Khi quay lại app → unmute trạng thái cũ
-      if (wasActive === false && nextState === 'active') {
+      if (nextState === 'background' || nextState === 'inactive') {
+        setIsBackground(true);
+      } else if (nextState === 'active') {
         setIsBackground(false);
       }
     });
