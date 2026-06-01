@@ -151,7 +151,7 @@ export default function VideoItem({ item, isActive, musicOpen }) {
           resizeMode={ResizeMode.COVER}
           shouldPlay={isActive && !paused && !musicOpen}
           isLooping
-          isMuted={false}          // ← luôn có tiếng
+          isMuted={musicOpen}      // ← mute khi nhạc đang phát để không tranh audio focus
           onLoad={() => { setLoaded(true); setVideoError(false); }}
           onError={() => setVideoError(true)}
         />

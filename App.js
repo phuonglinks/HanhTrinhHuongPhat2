@@ -44,6 +44,27 @@ export default function App() {
   const [loading,       setLoading]       = useState(true);
   const [menuOpen,      setMenuOpen]      = useState(false);
   const [musicOpen,     setMusicOpen]     = useState(false);
+
+  // Khi mở/đóng music player: điều chỉnh audio mode cho video
+  useEffect(() => {
+    if (musicOpen) {
+      // Nhạc đang phát → video không cần audio focus
+      Audio.setAudioModeAsync({
+        staysActiveInBackground: true,
+        playsInSilentModeIOS: true,
+        shouldDuckAndroid: false,
+        interruptionModeAndroid: 2, // DUCK_OTHERS — nhường cho TrackPlayer
+      });
+    } else {
+      // Nhạc tắt → video lấy lại audio mode bình thường
+      Audio.setAudioModeAsync({
+        staysActiveInBackground: true,
+        playsInSilentModeIOS: true,
+        shouldDuckAndroid: false,
+        interruptionModeAndroid: 1, // DO_NOT_MIX
+      });
+    }
+  }, [musicOpen]);
   const currentPlaylistRef  = useRef('home'); // lưu playlist đang xem
   const [showOnlinePopup,   setShowOnlinePopup]   = useState(false);
   const [offlineEmpty,      setOfflineEmpty]      = useState(false); // offline nhưng chưa tải video nào
@@ -61,11 +82,12 @@ export default function App() {
 
   // ===== Nghe AppState — khi ra home giữ tiếng =====
   useEffect(() => {
-    // Cho phép audio chạy ngầm
+    // Cho phép audio chạy ngầm, không duck audio khác
     Audio.setAudioModeAsync({
       staysActiveInBackground: true,
       playsInSilentModeIOS: true,
       shouldDuckAndroid: false,
+      interruptionModeAndroid: 1, // DO_NOT_MIX
     });
 
     const sub = AppState.addEventListener('change', (nextState) => {
