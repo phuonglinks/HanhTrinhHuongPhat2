@@ -11,6 +11,7 @@ import VideoItem from './src/components/VideoItem';
 import MusicPlayer from './src/components/MusicPlayer';
 import { fetchHomeVideos, fetchPlaylistVideos } from './src/api/videoApi';
 import { recordWatch, sortVideosByHistory, isOnline, getOfflineVideos } from './src/services/watchHistory';
+import { SmartQueue } from './src/services/smartQueue';
 import { getCachedPath } from './src/services/videoCache';
 
 const { height } = Dimensions.get('window');
@@ -39,6 +40,7 @@ const ls = StyleSheet.create({
 export default function App() {
   const allVideosRef  = useRef([]);
   const queueIndexRef = useRef(0);
+  const smartQueueRef = useRef(null); // SmartQueue instance
   const [displayVideos, setDisplayVideos] = useState([]);
   const [activeIndex,   setActiveIndex]   = useState(0);
   const [loading,       setLoading]       = useState(true);
@@ -95,6 +97,9 @@ export default function App() {
       appStateRef.current = nextState;
       if (nextState === 'background' || nextState === 'inactive') {
         setIsBackground(true);
+        // Lưu category video đang xem để dùng cho phiên sau
+        const sq = smartQueueRef.current;
+        if (sq) sq.saveSession(activeIndexRef.current);
       } else if (nextState === 'active') {
         setIsBackground(false);
       }
@@ -102,17 +107,13 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  const appendVideos = useCallback((n = 1) => {
-    const pool = allVideosRef.current;
-    if (!pool.length) return;
-    const toAdd = [];
-    for (let i = 0; i < n; i++) {
-      if (queueIndexRef.current >= pool.length) {
-        queueIndexRef.current = 0; // vòng lại từ đầu
-      }
-      toAdd.push(pool[queueIndexRef.current++]);
+  const appendVideos = useCallback((currentIndex = 0) => {
+    const sq = smartQueueRef.current;
+    if (!sq) return;
+    const toAdd = sq.getNextVideos(currentIndex);
+    if (toAdd.length > 0) {
+      setDisplayVideos(prev => [...prev, ...toAdd]);
     }
-    setDisplayVideos(prev => [...prev, ...toAdd]);
   }, []);
 
   // ===== Load video theo lịch sử xem =====
@@ -135,10 +136,14 @@ export default function App() {
     }
     allVideosRef.current = sorted;
     queueIndexRef.current = 0;
-    const first2 = sorted.slice(0, 2);
-    queueIndexRef.current = 2;
+    // Khởi tạo SmartQueue với toàn bộ danh sách đã sort
+    const sq = new SmartQueue(sorted, 'home');
+    smartQueueRef.current = sq;
+    const first2 = await sq.init();
     setDisplayVideos(first2);
     setActiveIndex(0);
+    activeIndexRef.current = 0;
+    sq.onVideoVisible(0);
     setLoading(false);
   };
 
@@ -160,10 +165,14 @@ export default function App() {
     }
     allVideosRef.current = sorted;
     queueIndexRef.current = 0;
-    const first2 = sorted.slice(0, 2);
-    queueIndexRef.current = 2;
+    // Khởi tạo SmartQueue với toàn bộ danh sách đã sort
+    const sq = new SmartQueue(sorted, id);
+    smartQueueRef.current = sq;
+    const first2 = await sq.init();
     setDisplayVideos(first2);
     setActiveIndex(0);
+    activeIndexRef.current = 0;
+    sq.onVideoVisible(0);
     setLoading(false);
   };
 
@@ -249,30 +258,43 @@ export default function App() {
   };
 
   // Chuyển sang video mới online
-  const handleGoOnline = () => {
+  const handleGoOnline = async () => {
     setShowOnlinePopup(false);
     const sorted = pendingOnlineDataRef.current || [];
     if (!sorted.length) return;
     allVideosRef.current = sorted;
     queueIndexRef.current = 0;
-    // Reset feed về video online mới
-    const first2 = sorted.slice(0, 2);
-    queueIndexRef.current = 2;
+    const pl = currentPlaylistRef.current;
+    const sq = new SmartQueue(sorted, pl);
+    smartQueueRef.current = sq;
+    const first2 = await sq.init();
     setDisplayVideos(first2);
     setActiveIndex(0);
     activeIndexRef.current = 0;
+    sq.onVideoVisible(0);
   };
 
   const onViewableItemsChanged = useCallback(({ viewableItems }) => {
     if (!viewableItems.length) return;
     const idx = viewableItems[0].index;
+    const prevIdx = activeIndexRef.current;
+
+    // Báo SmartQueue: video cũ bị rời, video mới hiển thị
+    const sq = smartQueueRef.current;
+    if (sq) {
+      if (prevIdx !== idx) sq.onVideoHidden(prevIdx);
+      sq.onVideoVisible(idx);
+    }
+
     setActiveIndex(idx);
     activeIndexRef.current = idx;
+
     // Lưu lịch sử xem
     if (displayVideos[idx]) recordWatch(displayVideos[idx].key);
-    // Append thêm video khi gần cuối
+
+    // Append thêm video khi gần cuối (truyền idx để SmartQueue quyết định category)
     setDisplayVideos(prev => {
-      if (idx >= prev.length - 1) appendVideos(1);
+      if (idx >= prev.length - 1) appendVideos(idx);
       return prev;
     });
   }, [displayVideos, appendVideos]);
