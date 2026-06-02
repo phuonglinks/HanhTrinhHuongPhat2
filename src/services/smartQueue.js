@@ -22,10 +22,27 @@ const WATCH_THRESHOLD = 10000; // 10 giây
 
 // ─── Parse category từ key ───────────────────────────────────
 export function parseCategory(key) {
-  const filename = key.split('/').pop() || key;
-  // yy-mm-dd_CATEGORY_anything
+  if (!key) return null;
+  // Decode URL encoding nếu có (%C3%A1 → á)
+  let decoded = key;
+  try { decoded = decodeURIComponent(key); } catch {}
+
+  // Lấy tên file, bỏ path
+  const filename = decoded.split('/').pop() || decoded;
+
+  // Format: yy-mm-dd_CATEGORY_title
+  // Category là tiếng Việt, có thể chứa dấu cách và ký tự đặc biệt
   const m = filename.match(/^\d{2,4}-\d{1,2}-\d{1,2}_([^_]+)_/);
-  return m ? m[1].toLowerCase().trim() : null;
+  if (m) return m[1].trim(); // giữ nguyên tiếng Việt, không toLowerCase
+
+  // Format: yy-mm-dd title (space thay _) → không có category
+  return null;
+}
+
+// So sánh category (không phân biệt hoa thường, trim space)
+export function isSameCategory(cat1, cat2) {
+  if (!cat1 || !cat2) return false;
+  return cat1.trim().toLowerCase() === cat2.trim().toLowerCase();
 }
 
 // ─── Lưu / đọc phiên cuối ────────────────────────────────────
@@ -58,11 +75,18 @@ function groupByCategory(videos) {
   for (const v of videos) {
     const cat = parseCategory(v.key);
     if (cat) {
-      if (!groups[cat]) groups[cat] = [];
-      groups[cat].push(v);
+      // Normalize key: lowercase + trim để gom đúng category
+      const normCat = cat.trim().toLowerCase();
+      if (!groups[normCat]) groups[normCat] = [];
+      groups[normCat].push(v);
     }
   }
   return groups;
+}
+
+// Normalize category để dùng làm key trong groups
+function normCat(cat) {
+  return cat ? cat.trim().toLowerCase() : null;
 }
 
 // ─── SmartQueue ───────────────────────────────────────────────
@@ -90,10 +114,16 @@ export class SmartQueue {
   async init() {
     const lastCat = await loadLastCategory(this.playlist);
 
-    if (lastCat && this.groups[lastCat]?.length) {
+    // DEBUG: log groups để kiểm tra parse category
+    console.log('[SmartQueue] groups:', Object.keys(this.groups));
+    console.log('[SmartQueue] total videos:', this.allVideos.length);
+    console.log('[SmartQueue] lastCat:', lastCat);
+
+    const lastCatNorm = normCat(lastCat);
+    if (lastCatNorm && this.groups[lastCatNorm]?.length) {
       // Phiên trước có category → 2 video đầu từ category đó
-      this._addSlot(null, lastCat); // slot 0 từ category phiên trước
-      this._addSlot(null, lastCat); // slot 1 cùng
+      this._addSlot(null, lastCatNorm); // slot 0 từ category phiên trước
+      this._addSlot(null, lastCatNorm); // slot 1 cùng
     } else {
       this._addSlot(null, null); // random
       this._addSlot(null, null);
@@ -104,15 +134,18 @@ export class SmartQueue {
 
   // ─── Thêm 1 slot (chọn video ngay) ───────────────────────
   _addSlot(forcedCategory = null, reservedCategory = null) {
-    const cat = forcedCategory
+    const cat = normCat(
+      forcedCategory
       ?? reservedCategory
       ?? this.reserved[this.slots.length]
-      ?? null;
+      ?? null
+    );
 
     let video;
-    if (cat && this.groups[cat]?.length) {
+    const catKey = normCat(cat);
+    if (catKey && this.groups[catKey]?.length) {
       // Chọn từ đúng category, không lẫn noCategory
-      video = pickRandom(this.groups[cat], this.usedKeys);
+      video = pickRandom(this.groups[catKey], this.usedKeys);
     } else {
       // Random toàn bộ
       video = pickRandom(this.allVideos, this.usedKeys);
@@ -128,27 +161,45 @@ export class SmartQueue {
   // ─── Gọi khi video hiển thị ──────────────────────────────
   onVideoVisible(index) {
     this.watchStart[index] = Date.now();
+    // Đặt timer: sau 10s tự động set reservation
+    if (this._reserveTimers) clearTimeout(this._reserveTimers[index]);
+    if (!this._reserveTimers) this._reserveTimers = {};
+    this._reserveTimers[index] = setTimeout(() => {
+      this._setReservation(index);
+    }, WATCH_THRESHOLD);
+  }
+
+  // ─── Set reservation cho index (gọi sau 10s hoặc khi rời màn hình) ──
+  _setReservation(index) {
+    const cat = normCat(this.slots[index]?.category);
+    if (cat) {
+      const s2 = index + 2;
+      const s3 = index + 3;
+      if (!this.reserved[s2]) {
+        this.reserved[s2] = cat;
+        console.log('[SmartQueue] reserved slot', s2, '=', cat);
+      }
+      if (!this.reserved[s3]) {
+        this.reserved[s3] = cat;
+        console.log('[SmartQueue] reserved slot', s3, '=', cat);
+      }
+    }
   }
 
   // ─── Gọi khi video bị rời ────────────────────────────────
   onVideoHidden(index) {
+    // Hủy timer nếu còn
+    if (this._reserveTimers?.[index]) {
+      clearTimeout(this._reserveTimers[index]);
+      delete this._reserveTimers[index];
+    }
     if (this.watchStart[index]) {
       const ms = Date.now() - this.watchStart[index];
       this.watchedMs[index] = (this.watchedMs[index] || 0) + ms;
       delete this.watchStart[index];
-
-      // Nếu xem đủ 10s → đặt trước 2 slot sau nó 1 vị trí
-      const total = this.watchedMs[index];
-      if (total >= WATCH_THRESHOLD) {
-        const cat = this.slots[index]?.category;
-        if (cat) {
-          // Slot index+2 và index+3 sẽ dùng category này
-          const s2 = index + 2;
-          const s3 = index + 3;
-          // Chỉ đặt nếu chưa có reservation
-          if (!this.reserved[s2]) this.reserved[s2] = cat;
-          if (!this.reserved[s3]) this.reserved[s3] = cat;
-        }
+      // Nếu xem đủ 10s (tính cả lần trước) → set reservation
+      if (this.watchedMs[index] >= WATCH_THRESHOLD) {
+        this._setReservation(index);
       }
     }
   }
@@ -156,6 +207,9 @@ export class SmartQueue {
   // ─── Gọi khi cần append video (khi gần cuối list) ────────
   // Trả về 1-2 video cần thêm vào FlatList
   getNextVideos(currentIndex) {
+    console.log('[SmartQueue] getNextVideos idx:', currentIndex,
+      'reserved:', JSON.stringify(this.reserved),
+      'slots:', this.slots.length);
     // Đảm bảo luôn có ít nhất 2 slot phía trước currentIndex
     const needed = currentIndex + 2;
     const toReturn = [];
