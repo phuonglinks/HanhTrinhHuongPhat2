@@ -112,7 +112,12 @@ export default function App() {
     if (!sq) return;
     const toAdd = sq.getNextVideos(currentIndex);
     if (toAdd.length > 0) {
-      setDisplayVideos(prev => [...prev, ...toAdd]);
+      setDisplayVideos(prev => {
+        // Tránh add trùng
+        const existingKeys = new Set(prev.map(v => v.key));
+        const fresh = toAdd.filter(v => !existingKeys.has(v.key));
+        return fresh.length ? [...prev, ...fresh] : prev;
+      });
     }
   }, []);
 
@@ -279,10 +284,11 @@ export default function App() {
     const idx = viewableItems[0].index;
     const prevIdx = activeIndexRef.current;
 
-    // Báo SmartQueue: video cũ bị rời, video mới hiển thị
     const sq = smartQueueRef.current;
-    if (sq) {
-      if (prevIdx !== idx) sq.onVideoHidden(prevIdx);
+    if (sq && prevIdx !== idx) {
+      // 1. Báo video cũ kết thúc → SmartQueue tính thời gian và set reservation
+      sq.onVideoHidden(prevIdx);
+      // 2. Báo video mới bắt đầu
       sq.onVideoVisible(idx);
     }
 
@@ -292,9 +298,9 @@ export default function App() {
     // Lưu lịch sử xem
     if (displayVideos[idx]) recordWatch(displayVideos[idx].key);
 
-    // Append thêm video khi gần cuối (truyền idx để SmartQueue quyết định category)
+    // Luôn đảm bảo có đủ video phía trước (SmartQueue quyết định category)
     setDisplayVideos(prev => {
-      if (idx >= prev.length - 1) appendVideos(idx);
+      if (idx >= prev.length - 2) appendVideos(idx);
       return prev;
     });
   }, [displayVideos, appendVideos]);
